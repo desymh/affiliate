@@ -26,6 +26,8 @@ if "analysis_results" not in st.session_state:
     st.session_state.analysis_results = None
 if "saved_details" not in st.session_state:
     st.session_state.saved_details = set()
+if "is_importing" not in st.session_state:
+    st.session_state.is_importing = False
 
 # Contoh data default agar saat pertama dibuka sudah terisi realistis seperti desain
 DEFAULT_SAMPLES = [
@@ -542,30 +544,35 @@ elif st.session_state.page == "Input Dataset":
                     st.error(f"Kolom wajib tidak ditemukan: {', '.join(missing)}. Ada: {list(df_upload.columns)}")
                 else:
                     st.markdown(f"<div style='font-size:12.5px; color:#64748B; margin:8px 0;'>Baris terbaca: <b>{len(df_upload)}</b></div>", unsafe_allow_html=True)
-                    if st.button("Import ke Dataset", type="primary", use_container_width=True, key="btn_import_excel"):
-                        if import_mode.startswith("Ganti"):
-                            db.reset_dataset()
-                        added = 0
-                        skipped = 0
-                        for _, r in df_upload.iterrows():
-                            nama = str(r.get("nama_produk", "")).strip()
-                            harga = parse_int_ribuan(r.get("harga", ""))
-                            terjual = parse_int_ribuan(r.get("terjual", ""))
-                            komisi = parse_float_komisi(r.get("komisi", ""))
-                            label = r.get("label_potensi")
-                            if pd.isna(label) or str(label).strip() == "":
-                                label = db.tentukan_label_otomatis(harga, terjual, komisi)
-                            else:
-                                label = str(label).strip() or None
-                            if not nama or harga <= 0 or terjual <= 0 or komisi <= 0:
-                                skipped += 1
-                                continue
-                            db.add_dataset_product(nama, harga, terjual, komisi, label)
-                            added += 1
-                        st.success(
-                            f"Berhasil menambahkan {added} produk ke dataset_produk (dilewati: {skipped} baris). "
-                            "Jika ingin memperbarui model, tekan tombol **Latih Ulang Model** di halaman Evaluasi & Aturan Model."
-                        )
+                    if st.button("Import ke Dataset", type="primary", use_container_width=True, key="btn_import_excel", disabled=st.session_state.is_importing):
+                        st.session_state.is_importing = True
+                        try:
+                            with st.spinner("Sedang memproses dan mengimpor data ke database, mohon tunggu..."):
+                                if import_mode.startswith("Ganti"):
+                                    db.reset_dataset()
+                                added = 0
+                                skipped = 0
+                                for _, r in df_upload.iterrows():
+                                    nama = str(r.get("nama_produk", "")).strip()
+                                    harga = parse_int_ribuan(r.get("harga", ""))
+                                    terjual = parse_int_ribuan(r.get("terjual", ""))
+                                    komisi = parse_float_komisi(r.get("komisi", ""))
+                                    label = r.get("label_potensi")
+                                    if pd.isna(label) or str(label).strip() == "":
+                                        label = db.tentukan_label_otomatis(harga, terjual, komisi)
+                                    else:
+                                        label = str(label).strip() or None
+                                    if not nama or harga <= 0 or terjual <= 0 or komisi <= 0:
+                                        skipped += 1
+                                        continue
+                                    db.add_dataset_product(nama, harga, terjual, komisi, label)
+                                    added += 1
+                            st.success(
+                                f"Berhasil menambahkan {added} produk ke dataset_produk (dilewati: {skipped} baris). "
+                                "Jika ingin memperbarui model, tekan tombol **Latih Ulang Model** di halaman Evaluasi & Aturan Model."
+                            )
+                        finally:
+                            st.session_state.is_importing = False
                         st.rerun()
 
         st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
