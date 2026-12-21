@@ -400,8 +400,11 @@ if st.session_state.page == "Analisis & Rekomendasi":
             for e in errors:
                 st.error(e)
         else:
-            ranked_df, session_id = engine.predict_and_rank(active_items, model)
-            st.session_state.analysis_results = (ranked_df, session_id)
+            if model is None:
+                st.info("Dataset latih masih kosong. Silakan unggah file Excel di menu Input Dataset lalu latih model terlebih dahulu.")
+            else:
+                ranked_df, session_id = engine.predict_and_rank(active_items, model)
+                st.session_state.analysis_results = (ranked_df, session_id)
 
     # Hasil Analisis (Top 1 Card + Tabel Peringkat)
     if st.session_state.analysis_results is not None:
@@ -470,8 +473,11 @@ elif st.session_state.page == "Riwayat Analisis":
 
 elif st.session_state.page == "Evaluasi & Aturan Model":
     st.markdown("<div style='font-size:22px; font-weight:700;'>Evaluasi & Aturan Model</div>", unsafe_allow_html=True)
-    # Panggil fungsi tampilan evaluasi & retrain dari model_engine.py
-    engine.render_evaluation_ui(model, eval_metrics)
+    if model is None or eval_metrics is None:
+        st.info("Belum ada data latih yang cukup untuk evaluasi. Silakan unggah dataset di menu Input Dataset.")
+    else:
+        # Panggil fungsi tampilan evaluasi & retrain dari model_engine.py
+        engine.render_evaluation_ui(model, eval_metrics)
 
 elif st.session_state.page == "Input Dataset":
     st.markdown("<div style='font-size:22px; font-weight:700; color:#0F172A;'>Input Dataset</div>", unsafe_allow_html=True)
@@ -596,10 +602,20 @@ elif st.session_state.page == "Input Dataset":
                         use_container_width=True,
                         key="btn_confirm_reset",
                     ):
-                        db.reset_dataset()
-                        st.session_state.confirm_reset_dataset = False
-                        st.success("Dataset berhasil direset (kosong).")
-                        st.rerun()
+                        try:
+                            import os, sqlite3
+                            conn = sqlite3.connect("shopee_affiliate.db")
+                            cur = conn.cursor()
+                            cur.execute("DELETE FROM dataset_produk")
+                            conn.commit()
+                            conn.close()
+                            if os.path.exists("model_dt.pkl"):
+                                os.remove("model_dt.pkl")
+                            st.session_state.confirm_reset_dataset = False
+                            st.success("Dataset berhasil direset (kosong). Model akan dilatih ulang saat data baru diunggah.")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Gagal mereset dataset: {e}")
                 with c_batal:
                     if st.button(
                         "Batal",

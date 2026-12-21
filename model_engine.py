@@ -32,6 +32,10 @@ def _ensure_label_column(df):
 
 def _train_from_df(df):
     df = _ensure_label_column(df)
+    if df is None or len(df) < 10:
+        return None, None
+    if df["label_potensi"].nunique() < 2:
+        return None, None
     X = df[FEATURES].values
     y = df["label_potensi"].values
     Xtr, Xte, ytr, yte = train_test_split(
@@ -62,7 +66,9 @@ def _train_from_df(df):
 def ensure_model():
     if not os.path.exists(MODEL_PATH):
         df = database.get_dataset()
-        if len(df) == 0:
+        if df is None or len(df) < 10:
+            return None
+        if df["label_potensi"].nunique() < 2:
             return None
         model, _ = _train_from_df(df)
         return model
@@ -72,6 +78,8 @@ def ensure_model():
 def train_and_save():
     df = database.get_dataset()
     model, metrics = _train_from_df(df)
+    if model is None:
+        return None, None
     return model, metrics
 
 
@@ -162,10 +170,16 @@ def load_or_train_model():
     """Muat model yang ada atau latih baru, kembalikan (model, fitur, kelas, metrik evaluasi)."""
     model = load_model()
     df = database.get_dataset()
-    if model is None:
-        if len(df) == 0:
+    if df is None or len(df) < 10:
+        if model is None:
             return None, FEATURES, [], None
+        return model, FEATURES, list(model.classes_), None
+    if model is None:
+        if df["label_potensi"].nunique() < 2:
+            return model, FEATURES, list(model.classes_), None
         model, _ = train_and_save()
+        if model is None:
+            return None, FEATURES, [], None
     metrics = _compute_metrics(model, df)
     return model, FEATURES, list(model.classes_), metrics
 
@@ -180,6 +194,10 @@ def _compute_metrics(model, df):
         confusion_matrix,
     )
     df = _ensure_label_column(df)
+    if df is None or len(df) < 10:
+        return None
+    if df["label_potensi"].nunique() < 2:
+        return None
     X = df[FEATURES].values
     y = df["label_potensi"].values
     Xtr, Xte, ytr, yte = train_test_split(
