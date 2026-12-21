@@ -82,6 +82,20 @@ def init_db():
         )
     """)
 
+    cur.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='dataset_produk'"
+    )
+    dataset_table_exists = cur.fetchone() is not None
+
+    # Jika tabel lama belum punya kolom label_potensi, buat ulang tabel agar skema benar
+    if dataset_table_exists:
+        cur.execute("PRAGMA table_info(dataset_produk)")
+        existing_cols = [row[1] for row in cur.fetchall()]
+        if "label_potensi" not in existing_cols:
+            cur.execute("DROP TABLE IF EXISTS dataset_produk")
+            conn.commit()
+            dataset_table_exists = False
+
     cur.execute("""
         CREATE TABLE IF NOT EXISTS dataset_produk (
             id_dataset INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -96,7 +110,8 @@ def init_db():
     """)
 
     conn.commit()
-    _seed_if_empty(conn)
+    if not dataset_table_exists:
+        pass  # _seed_if_empty(conn) dinonaktifkan: tidak ada data dummy otomatis saat startup
     _backfill_label(conn)
     conn.close()
 
@@ -148,6 +163,16 @@ def _seed_if_empty(conn):
         rows,
     )
     conn.commit()
+
+
+def reset_dataset():
+    """Kosongkan seluruh isi tabel dataset_produk tanpa menghapus tabel itu sendiri."""
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute("DELETE FROM dataset_produk")
+    conn.commit()
+    conn.close()
+    return True
 
 
 def _label_rule(harga, terjual, komisi):

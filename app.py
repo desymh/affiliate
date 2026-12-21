@@ -481,6 +481,14 @@ elif st.session_state.page == "Input Dataset":
         st.markdown("<div style='font-size:15.5px; font-weight:700; color:#0F172A;'>Import Dataset dari File Excel</div>", unsafe_allow_html=True)
         st.markdown("<div style='font-size:12.5px; color:#64748B; margin-bottom:10px;'>Unggah file Excel (.xlsx / .xls) berisi kolom <code>nama_produk</code>, <code>harga</code>, <code>terjual</code>, dan <code>komisi</code> (kolom <code>label_potensi</code> bersifat opsional dan akan diisi otomatis oleh sistem jika dikosongkan).</div>", unsafe_allow_html=True)
 
+        import_mode = st.radio(
+            "Mode impor:",
+            ["Tambahkan ke Dataset Lama (Append)", "Ganti Semua Dataset Lama (Replace)"],
+            horizontal=True,
+            key="ds_import_mode",
+            index=0,
+        )
+
         buf = io.BytesIO()
         pd.DataFrame(
             {
@@ -529,6 +537,8 @@ elif st.session_state.page == "Input Dataset":
                 else:
                     st.markdown(f"<div style='font-size:12.5px; color:#64748B; margin:8px 0;'>Baris terbaca: <b>{len(df_upload)}</b></div>", unsafe_allow_html=True)
                     if st.button("Import ke Dataset", type="primary", use_container_width=True, key="btn_import_excel"):
+                        if import_mode.startswith("Ganti"):
+                            db.reset_dataset()
                         added = 0
                         skipped = 0
                         for _, r in df_upload.iterrows():
@@ -558,6 +568,48 @@ elif st.session_state.page == "Input Dataset":
         if df_ds.empty:
             st.info("Dataset masih kosong.")
         else:
+            h_left, h_right = st.columns([4, 1])
+            h_left.markdown(
+                f"<div style='font-size:12.5px; color:#64748B; padding-top:6px;'>Total: <b>{len(df_ds)}</b> data</div>",
+                unsafe_allow_html=True,
+            )
+            with h_right:
+                if st.button(
+                    "Reset Dataset",
+                    type="secondary",
+                    use_container_width=True,
+                    key="btn_reset_dataset",
+                ):
+                    st.session_state.confirm_reset_dataset = True
+                    st.rerun()
+
+            if st.session_state.get("confirm_reset_dataset"):
+                st.warning(
+                    "Yakin ingin menghapus **seluruh** data dataset_produk? "
+                    "Tindakan tidak dapat dibatalkan."
+                )
+                c_ya, c_batal = st.columns([1, 1])
+                with c_ya:
+                    if st.button(
+                        "Ya, Hapus Semua Data",
+                        type="primary",
+                        use_container_width=True,
+                        key="btn_confirm_reset",
+                    ):
+                        db.reset_dataset()
+                        st.session_state.confirm_reset_dataset = False
+                        st.success("Dataset berhasil direset (kosong).")
+                        st.rerun()
+                with c_batal:
+                    if st.button(
+                        "Batal",
+                        type="secondary",
+                        use_container_width=True,
+                        key="btn_cancel_reset",
+                    ):
+                        st.session_state.confirm_reset_dataset = False
+                        st.rerun()
+
             show_cols = [c for c in ["id_dataset", "nama_produk", "harga", "terjual", "komisi", "label_potensi"] if c in df_ds.columns]
             st.dataframe(
                 df_ds[show_cols],
