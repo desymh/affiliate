@@ -20,7 +20,18 @@ FEATURE_LABELS = {"harga": "Harga", "terjual": "Terjual", "komisi": "Komisi"}
 CLASS_WEIGHT = {"Potensi Tinggi": 3, "Potensi Sedang": 2, "Potensi Rendah": 1}
 
 
+def _ensure_label_column(df):
+    if "label_potensi" not in df.columns:
+        df = df.copy()
+        df["label_potensi"] = [
+            database._label_rule(r["harga"], r["terjual"], r["komisi"])
+            for _, r in df.iterrows()
+        ]
+    return df
+
+
 def _train_from_df(df):
+    df = _ensure_label_column(df)
     X = df[FEATURES].values
     y = df["label_potensi"].values
     Xtr, Xte, ytr, yte = train_test_split(
@@ -168,6 +179,7 @@ def _compute_metrics(model, df):
         f1_score,
         confusion_matrix,
     )
+    df = _ensure_label_column(df)
     X = df[FEATURES].values
     y = df["label_potensi"].values
     Xtr, Xte, ytr, yte = train_test_split(

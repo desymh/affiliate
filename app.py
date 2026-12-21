@@ -1,6 +1,7 @@
 import streamlit as st
 import pandas as pd
 import re
+import io
 import sqlite3
 from datetime import datetime
 import database as db
@@ -280,6 +281,7 @@ with st.sidebar:
         ("Analisis & Rekomendasi", ":material/bar_chart:  Analisis & Rekomendasi"),
         ("Riwayat Analisis", ":material/history:  Riwayat Analisis"),
         ("Evaluasi & Aturan Model", ":material/account_tree:  Evaluasi & Aturan Model"),
+        ("Input Dataset", ":material/database:  Input Dataset"),
     ]
     for page_key, label in menus:
         btn_type = "primary" if st.session_state.page == page_key else "secondary"
@@ -416,7 +418,7 @@ if st.session_state.page == "Analisis & Rekomendasi":
             </div>
             <div style="display:grid; grid-template-columns: repeat(3, 1fr); gap:12px; margin-top:14px;">
                 <div class="kpi-box">
-                    <div class="kpi-title">💰 Estimasi Komisi: Rp {top1['estimasi_komisi']:,.0f}</div>
+                    <div class="kpi-title">💰 Estimasi Komisi: Rp {f"{top1['estimasi_komisi']:,.0f}".replace(",", ".")}</div>
                     <div class="kpi-sub">Harga × Terjual × Komisi%</div>
                 </div>
                 <div class="kpi-box">
@@ -470,6 +472,98 @@ elif st.session_state.page == "Evaluasi & Aturan Model":
     st.markdown("<div style='font-size:22px; font-weight:700;'>Evaluasi & Aturan Model</div>", unsafe_allow_html=True)
     # Panggil fungsi tampilan evaluasi & retrain dari model_engine.py
     engine.render_evaluation_ui(model, eval_metrics)
+
+elif st.session_state.page == "Input Dataset":
+    st.markdown("<div style='font-size:22px; font-weight:700; color:#0F172A;'>Input Dataset</div>", unsafe_allow_html=True)
+    st.markdown("<div style='font-size:13.5px; color:#64748B; margin-bottom:1rem;'>Kelola dataset latih model Decision Tree melalui impor file Excel.</div>", unsafe_allow_html=True)
+
+    with st.container(border=True):
+        st.markdown("<div style='font-size:15.5px; font-weight:700; color:#0F172A;'>Import Dataset dari File Excel</div>", unsafe_allow_html=True)
+        st.markdown("<div style='font-size:12.5px; color:#64748B; margin-bottom:10px;'>Unggah file Excel (.xlsx / .xls) berisi kolom <code>nama_produk</code>, <code>harga</code>, <code>terjual</code>, dan <code>komisi</code> (kolom <code>label_potensi</code> bersifat opsional dan akan diisi otomatis oleh sistem jika dikosongkan).</div>", unsafe_allow_html=True)
+
+        buf = io.BytesIO()
+        pd.DataFrame(
+            {
+                "nama_produk": ["Contoh Produk A", "Contoh Produk B"],
+                "harga": [89000, 150000],
+                "terjual": [4500, 1200],
+                "komisi": [10.0, 7.5],
+                "label_potensi": ["Potensi Tinggi", "Potensi Sedang"],
+            }
+        ).to_excel(buf, index=False, engine="openpyxl")
+        template_bytes = buf.getvalue()
+
+        c_tpl, c_up = st.columns([1.2, 2])
+        with c_tpl:
+            st.download_button(
+                "Unduh Template Excel (.xlsx)",
+                data=template_bytes,
+                file_name="template_dataset_produk.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="btn_download_template",
+                use_container_width=True,
+                type="secondary",
+            )
+        with c_up:
+            uploaded = st.file_uploader("Pilih file Excel", type=["xlsx", "xls"], key="ds_excel_upload")
+
+        if uploaded is not None:
+            try:
+                df_upload = pd.read_excel(uploaded)
+            except Exception as e:
+                df_upload = None
+                st.error(f"Gagal membaca file Excel: {e}")
+            if df_upload is not None:
+                rename_map = {
+                    "nama_produk": "nama_produk", "nama": "nama_produk", "produk": "nama_produk", "product": "nama_produk",
+                    "harga": "harga", "price": "harga",
+                    "terjual": "terjual", "units": "terjual", "terjual_bulan": "terjual",
+                    "komisi": "komisi", "komisi_pct": "komisi", "komisi_percent": "komisi",
+                    "label_potensi": "label_potensi", "label": "label_potensi", "potensi": "label_potensi",
+                }
+                df_upload.columns = [str(c).strip().lower() for c in df_upload.columns]
+                df_upload = df_upload.rename(columns=rename_map)
+                missing = [c for c in ["nama_produk", "harga", "terjual", "komisi"] if c not in df_upload.columns]
+                if missing:
+                    st.error(f"Kolom wajib tidak ditemukan: {', '.join(missing)}. Ada: {list(df_upload.columns)}")
+                else:
+                    st.markdown(f"<div style='font-size:12.5px; color:#64748B; margin:8px 0;'>Baris terbaca: <b>{len(df_upload)}</b></div>", unsafe_allow_html=True)
+                    if st.button("Import ke Dataset", type="primary", use_container_width=True, key="btn_import_excel"):
+                        added = 0
+                        skipped = 0
+                        for _, r in df_upload.iterrows():
+                            nama = str(r.get("nama_produk", "")).strip()
+                            harga = parse_int_ribuan(r.get("harga", ""))
+                            terjual = parse_int_ribuan(r.get("terjual", ""))
+                            komisi = parse_float_komisi(r.get("komisi", ""))
+                            label = r.get("label_potensi")
+                            if pd.isna(label) or str(label).strip() == "":
+                                label = db.tentukan_label_otomatis(harga, terjual, komisi)
+                            else:
+                                label = str(label).strip() or None
+                            if not nama or harga <= 0 or terjual <= 0 or komisi <= 0:
+                                skipped += 1
+                                continue
+                            db.add_dataset_product(nama, harga, terjual, komisi, label)
+                            added += 1
+                        st.success(
+                            f"Berhasil menambahkan {added} produk ke dataset_produk (dilewati: {skipped} baris). "
+                            "Jika ingin memperbarui model, tekan tombol **Latih Ulang Model** di halaman Evaluasi & Aturan Model."
+                        )
+                        st.rerun()
+
+        st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='font-size:15.5px; font-weight:700; color:#0F172A;'>Isi Dataset Produk (dataset_produk)</div>", unsafe_allow_html=True)
+        df_ds = db.get_dataset()
+        if df_ds.empty:
+            st.info("Dataset masih kosong.")
+        else:
+            show_cols = [c for c in ["id_dataset", "nama_produk", "harga", "terjual", "komisi", "label_potensi"] if c in df_ds.columns]
+            st.dataframe(
+                df_ds[show_cols],
+                use_container_width=True,
+                hide_index=True,
+            )
 
 # Live formatter ribuan (per-ketukan) untuk input Harga & Terjual
 st.components.v1.html(r"""

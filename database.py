@@ -27,6 +27,27 @@ def _migrate_if_needed(conn):
         cur.execute("DROP TABLE IF EXISTS sesi_analisis")
         cur.execute("DROP TABLE IF EXISTS dataset_produk")
         conn.commit()
+    cur.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='dataset_produk'"
+    )
+    if cur.fetchone() and not _table_has_column(cur, "dataset_produk", "label_potensi"):
+        cur.execute("ALTER TABLE dataset_produk ADD COLUMN label_potensi TEXT")
+        conn.commit()
+
+def _backfill_label(conn):
+    cur = conn.cursor()
+    cur.execute(
+        "SELECT id_dataset, harga, terjual, komisi FROM dataset_produk "
+        "WHERE label_potensi IS NULL OR label_potensi = ''"
+    )
+    rows = cur.fetchall()
+    for id_ds, harga, terjual, komisi in rows:
+        cur.execute(
+            "UPDATE dataset_produk SET label_potensi = ? WHERE id_dataset = ?",
+            (_label_rule(harga, terjual, komisi), id_ds),
+        )
+    if rows:
+        conn.commit()
 
 
 def init_db():
@@ -76,7 +97,24 @@ def init_db():
 
     conn.commit()
     _seed_if_empty(conn)
+    _backfill_label(conn)
     conn.close()
+
+
+def _sample_features(cls, rng):
+    if cls == "Potensi Tinggi":
+        harga = round(rng.uniform(200000, 5000000), 0)
+        terjual = rng.randint(300, 3000)
+        komisi = round(rng.uniform(8, 15), 2)
+    elif cls == "Potensi Sedang":
+        harga = round(rng.uniform(30000, 1500000), 0)
+        terjual = rng.randint(80, 700)
+        komisi = round(rng.uniform(4, 9), 2)
+    else:  # Potensi Rendah
+        harga = round(rng.uniform(5000, 500000), 0)
+        terjual = rng.randint(5, 250)
+        komisi = round(rng.uniform(2, 5), 2)
+    return harga, int(terjual), komisi
 
 
 def _seed_if_empty(conn):
@@ -85,30 +123,23 @@ def _seed_if_empty(conn):
     if cur.fetchone()[0] > 0:
         return
 
-    random.seed(42)
+    classes = ["Potensi Tinggi", "Potensi Sedang", "Potensi Rendah"]
+    rng = random.Random(42)
+    per_class = 50
     rows = []
-    for _ in range(150):
-        profile = random.randint(0, 3)
-        if profile == 0:
-            harga = round(random.uniform(50000, 300000), 0)
-            terjual = random.randint(30, 2000)
-            komisi = round(random.uniform(5, 15), 2)
-        elif profile == 1:
-            harga = round(random.uniform(30000, 200000), 0)
-            terjual = random.randint(50, 3000)
-            komisi = round(random.uniform(3, 12), 2)
-        elif profile == 2:
-            harga = round(random.uniform(200000, 5000000), 0)
-            terjual = random.randint(5, 500)
-            komisi = round(random.uniform(2, 7), 2)
-        else:
-            harga = round(random.uniform(20000, 500000), 0)
-            terjual = random.randint(20, 1000)
-            komisi = round(random.uniform(4, 10), 2)
+    for cls in classes:
+        for _ in range(per_class):
+            harga, terjual, komisi = _sample_features(cls, rng)
+            nama = f"Produk {rng.randint(1000, 9999)}"
+            rows.append((None, nama, harga, terjual, komisi, cls))
 
-        label = _label_rule(harga, terjual, komisi)
-        nama = f"Produk {random.randint(1000, 9999)}"
-        rows.append((None, nama, harga, terjual, komisi, label))
+    # noise ~7%: balik label sejumlah baris ke kelas lain agar daun pohon
+    # memiliki kemurnian realistis (bukan semuanya 100.0%)
+    n_noise = max(2, int(len(rows) * 0.07))
+    for i in rng.sample(range(len(rows)), n_noise):
+        others = [c for c in classes if c != rows[i][5]]
+        rows[i] = (rows[i][0], rows[i][1], rows[i][2], rows[i][3], rows[i][4],
+                   rng.choice(others))
 
     cur.executemany(
         "INSERT INTO dataset_produk "
@@ -125,6 +156,11 @@ def _label_rule(harga, terjual, komisi):
     if komisi < 4 or terjual < 60:
         return "Potensi Rendah"
     return "Potensi Sedang"
+
+
+def tentukan_label_otomatis(harga, terjual, komisi):
+    """Tentukan label potensi secara otomatis dari fitur produk."""
+    return _label_rule(harga, terjual, komisi)
 
 
 def get_dataset():
@@ -296,6 +332,24 @@ def render_history_ui():
                 use_container_width=True,
                 hide_index=True,
             )
+
+
+def add_dataset_product(nama_produk, harga, terjual, komisi, label_potensi=None):
+    """Tambah produk baru langsung ke dataset_produk (untuk halaman Input Dataset)."""
+    if label_potensi is None:
+        label_potensi = _label_rule(harga, terjual, komisi)
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        """
+        INSERT INTO dataset_produk (id_detail, nama_produk, harga, terjual, komisi, label_potensi)
+        VALUES (NULL, ?, ?, ?, ?, ?)
+        """,
+        (nama_produk, harga, terjual, komisi, label_potensi),
+    )
+    conn.commit()
+    conn.close()
+    return True, "Berhasil ditambahkan ke dataset_produk."
 
 
 def save_to_dataset(
